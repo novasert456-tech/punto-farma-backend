@@ -7,8 +7,7 @@ from sqlalchemy import select
 
 from . import security
 from .database import Base, SessionLocal, engine
-from .models import Category, Store, User
-from .services import create_store
+from .models import Category, User
 
 
 def create_admin(username: str) -> int:
@@ -28,9 +27,7 @@ def create_admin(username: str) -> int:
             return 1
         db.add(User(username=username, full_name=username, role="admin",
                     password_hash=security.hash_password(pw)))
-        # Datos iniciales (editables luego desde el sistema): una tienda y clasificaciones base
-        if not db.scalar(select(Store)):
-            create_store(db, "Tienda principal")
+        # La Central no es una entidad fiscal ni una tienda; las tiendas se crean explícitamente.
         if not db.scalar(select(Category)):
             for name, kind in (("Medicamentos", "factura"), ("Cuidado personal", "boleta"),
                                ("Mamaderas y bebé", "boleta"), ("Otros", "boleta")):

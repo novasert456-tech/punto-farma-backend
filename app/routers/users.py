@@ -20,7 +20,7 @@ def _check_store(db: Session, role: str, store_id: int | None) -> None:
     if store_id is None:
         raise HTTPException(422, "Encargados y vendedores necesitan una tienda (store_id)")
     store = db.get(Store, store_id)
-    if not store or not store.is_active:
+    if not store or not store.is_active or store.location_type == "central":
         raise HTTPException(404, "Tienda no encontrada o inactiva")
     business = db.get(Business, store.business_id)
     if not business or not business.is_active:

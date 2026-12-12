@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import audit
 from ..database import get_db
 from ..deps import client_ip, current_user, require_admin
-from ..models import Batch, Category, Product, User
+from ..models import Batch, Category, Product, Store, User
 from ..schemas import ProductIn, ProductOut, ProductUpdate
 from ..services import store_scope
 from ..utils import today
@@ -17,7 +17,9 @@ router = APIRouter(prefix="/products", tags=["productos"])
 def stock_map(db: Session, store_id: int | None = None, ids: list[int] | None = None) -> dict[int, int]:
     """Stock vendible por producto. store_id=None suma todas las tiendas (solo dueño)."""
     q = (select(Batch.product_id, func.coalesce(func.sum(Batch.quantity), 0))
-         .where(Batch.quantity > 0, Batch.expiry_date >= today()).group_by(Batch.product_id))
+         .join(Store, Store.id == Batch.store_id)
+         .where(Batch.quantity > 0, Batch.expiry_date >= today(),
+                Store.location_type != "central").group_by(Batch.product_id))
     if store_id is not None:
         q = q.where(Batch.store_id == store_id)
     if ids is not None:
@@ -50,6 +52,10 @@ def list_products(q: str | None = Query(default=None, max_length=100),
                   limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     sid = store_scope(user, store_id)
+    if sid is not None:
+        location = db.get(Store, sid)
+        if location and location.location_type == "central":
+            raise HTTPException(422, "Consulta el inventario central en /procurement/central-stock")
     stmt = (select(Product).options(selectinload(Product.category))
             .order_by(Product.name).limit(limit).offset(offset))
     if not (include_inactive and user.role == "admin"):
@@ -68,6 +74,10 @@ def list_products(q: str | None = Query(default=None, max_length=100),
 def get_product(product_id: int, store_id: int | None = None,
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     sid = store_scope(user, store_id)
+    if sid is not None:
+        location = db.get(Store, sid)
+        if location and location.location_type == "central":
+            raise HTTPException(422, "Consulta el inventario central en /procurement/central-stock")
     p = db.get(Product, product_id)
     if not p or (not p.is_active and user.role != "admin"):
         raise HTTPException(404, "Producto no encontrado")

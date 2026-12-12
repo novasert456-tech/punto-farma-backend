@@ -47,6 +47,22 @@ def create_branch(db: Session, parent_store: Store, name: str, address: str | No
     return branch
 
 
+def ensure_central_inventory(db: Session) -> Store:
+    """Return Central's non-fiscal stock location, creating it when needed."""
+    location = db.scalar(select(Store).where(Store.location_type == "central"))
+    if location:
+        return location
+    location = Store(
+        name="CENTRAL-INVENTORY",
+        business_id=None,
+        parent_store_id=None,
+        location_type="central",
+    )
+    db.add(location)
+    db.flush()
+    return location
+
+
 def next_voucher_number(db: Session, store_id: int, kind: str) -> int:
     """Número correlativo atómico por tienda y tipo (sin saltos ni repetidos)."""
     res = db.execute(update(VoucherCounter)
@@ -74,7 +90,7 @@ def require_store(db: Session, user: User, requested: int | None) -> int:
     if sid is None:
         raise HTTPException(422, "Indica la tienda (store_id)")
     store = db.get(Store, sid)
-    if not store or not store.is_active:
+    if not store or not store.is_active or store.location_type == "central":
         raise HTTPException(404, "Tienda no encontrada o inactiva")
     business = db.get(Business, store.business_id)
     if not business or not business.is_active:

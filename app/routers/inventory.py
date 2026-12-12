@@ -5,8 +5,8 @@ from sqlalchemy.orm import Session
 
 from .. import audit
 from ..database import get_db
-from ..deps import client_ip, require_manager
-from ..models import Batch, Product, StockMovement, Supplier, User
+from ..deps import client_ip, require_admin, require_manager
+from ..models import Batch, Product, StockMovement, Store, Supplier, User
 from ..schemas import BatchIn, BatchOut, StockAdjust, SupplierIn, SupplierOut
 from ..services import require_store, store_scope
 from ..utils import today
@@ -22,7 +22,7 @@ def batch_out(b: Batch) -> BatchOut:
 
 
 @router.post("/suppliers", response_model=SupplierOut, status_code=201)
-def create_supplier(p: SupplierIn, user: User = Depends(require_manager), db: Session = Depends(get_db)):
+def create_supplier(p: SupplierIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     s = Supplier(**p.model_dump())
     db.add(s)
     try:
@@ -34,7 +34,7 @@ def create_supplier(p: SupplierIn, user: User = Depends(require_manager), db: Se
 
 
 @router.get("/suppliers", response_model=list[SupplierOut])
-def list_suppliers(user: User = Depends(require_manager), db: Session = Depends(get_db)):
+def list_suppliers(user: User = Depends(require_admin), db: Session = Depends(get_db)):
     return db.scalars(select(Supplier).order_by(Supplier.name)).all()
 
 
@@ -79,7 +79,12 @@ def list_batches(product_id: int | None = None, store_id: int | None = None,
     sid = store_scope(user, store_id)
     stmt = select(Batch).order_by(Batch.expiry_date, Batch.id).limit(limit).offset(offset)
     if sid is not None:
+        location = db.get(Store, sid)
+        if location and location.location_type == "central":
+            raise HTTPException(422, "Consulta el inventario central en /procurement/central-stock")
         stmt = stmt.where(Batch.store_id == sid)
+    else:
+        stmt = stmt.join(Store, Store.id == Batch.store_id).where(Store.location_type != "central")
     if product_id is not None:
         stmt = stmt.where(Batch.product_id == product_id)
     if only_with_stock:

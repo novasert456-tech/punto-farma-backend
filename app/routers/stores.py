@@ -73,7 +73,7 @@ def create_branch(store_id: int, p: BranchIn, request: Request,
 
 @router.get("/stores", response_model=list[StoreOut])
 def list_stores(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    stmt = select(Store).order_by(Store.name)
+    stmt = select(Store).where(Store.location_type != "central").order_by(Store.name)
     if user.role != "admin":
         stmt = stmt.where(Store.id == user.store_id)
     return db.scalars(stmt).all()
@@ -83,7 +83,7 @@ def list_stores(user: User = Depends(current_user), db: Session = Depends(get_db
 def update_store(store_id: int, p: StoreUpdate, request: Request,
                  admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     store = db.get(Store, store_id)
-    if not store:
+    if not store or store.location_type == "central":
         raise HTTPException(404, "Tienda no encontrada")
     data = p.model_dump(exclude_unset=True)
     for k, v in data.items():

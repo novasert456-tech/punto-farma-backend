@@ -19,7 +19,7 @@ python -m app.cli create-admin --username admin   # pide la contraseña sin most
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Pruebas: `python -m pytest -q` (48 pruebas, incluyen casos de ataque, jerarquía y aislamiento entre ubicaciones).
+Pruebas: `python -m pytest -q` (53 pruebas, incluyen casos de ataque, jerarquía, solicitudes, compras centrales y tablero).
 GitHub Actions ejecuta estas pruebas automáticamente en cada push y pull request.
 
 ## ⚠️ Si ya tenías la versión anterior
@@ -43,6 +43,21 @@ se definirá una plantilla y se validarán los datos antes de cargar nada.
   y **una boleta** (el resto), cada una con su número correlativo por tienda.
 - **Roles actuales:** `admin` (alcance global), `encargado` (una ubicación: inventario, reportes, anular ventas),
   `vendedor` (vende y ve sus ventas). Los roles adicionales del diseño siguen pendientes.
+- **Dueño en Central:** el usuario `admin` trabaja desde Central, asigna personal a ubicaciones y tiene una vista
+  consolidada de todas las Tiendas/Sucursales. Central no es una entidad fiscal.
+- **Compras centralizadas:** las ubicaciones envían solicitudes de reposición; Central aprueba o rechaza.
+  Central crea, aprueba y envía la orden a la distribuidora, y registra el pago. Todo se recibe físicamente
+  primero en el inventario no fiscal de Central para revisar cantidades, lotes, vencimientos y estado.
+- **Destino contable:** cada línea de compra lleva su Tienda/Sucursal destino. Las facturas del proveedor se
+  registran por destino y se valida el NIT digitado contra el NIT de ese negocio; una sucursal hereda el NIT
+  de su matriz. Central paga, pero no se registra como comprador fiscal ni como venta/ingreso de la tienda.
+- **Recepción y despacho:** solo las unidades aceptadas ingresan al inventario central. Las rechazadas guardan
+  cantidad y motivo. Luego Central transfiere los lotes aceptados al destino de cada línea; cada salida y entrada
+  queda en movimientos de stock y auditoría.
+- **Contabilidad mensual:** `/procurement/accounting/monthly` devuelve las facturas por ubicación y las
+  recepciones físicas relacionadas, para preparar la entrega al contador. La carga de archivos, almacenamiento
+  seguro de escaneos y exportación Excel/PDF aún no están implementados. El pago se registra como movimiento
+  central, separado de caja/ventas de la ubicación.
 
 > Los comprobantes son **internos**: tienen numeración, productos y total, pero **no son facturas con validez ante el SIN**.
 > Para eso hay que conectar un sistema de facturación habilitado (paso posterior).
@@ -57,6 +72,35 @@ se definirá una plantilla y se validarán los datos antes de cargar nada.
   los datos del negocio. La Central no se crea como negocio.
 - Cada sucursal tiene `store_id` propio para stock y asignación de usuarios. El catálogo/precio aún es global y
   está pendiente de separarse por negocio; la meta acordada es compartirlo entre matriz y sucursales del mismo negocio.
+
+### Flujo disponible de solicitudes y compras
+
+1. Una persona encargada de la ubicación crea `POST /procurement/stock-requests`; Central consulta
+   `GET /procurement/stock-requests` y usa `/approve` o `/reject`.
+2. Central crea una orden en `POST /procurement/orders`, con el destino en cada línea. Cuando proviene de una
+   solicitud aprobada, la línea incluye `stock_request_line_id`; el servidor valida destino, producto y cantidad
+   aprobada restante.
+3. La orden nace en borrador. Central registra la decisión con `POST /procurement/orders/{id}/approve`; solo
+   después puede enviarla a la distribuidora con `/place`.
+4. Central registra la revisión física con `/orders/{id}/receipts`, indicando cantidad recibida y aceptada por lote.
+   Las diferencias/rechazos requieren motivo; solo lo aceptado suma al stock central.
+5. Se registra cada factura del proveedor en `/orders/{id}/invoices` con `store_id` y `buyer_nit`. Central registra
+   los pagos en `/invoices/{id}/payments`. Las facturas y recepciones mensuales se consultan en
+   `/accounting/monthly?year=...&month=...&store_id=...`.
+6. Central distribuye lo aceptado con `/order-lines/{line_id}/dispatch`. El destino queda fijado por la línea
+   de compra y no puede cambiarse durante el despacho.
+
+Los endpoints registran metadata/referencias; no cargan ni verifican archivos reales de factura, no conectan con
+el banco ni emiten documentos ante el SIN. La asignación contable y el tratamiento de compras para negocios sin
+NIT deben confirmarse con el contador antes de producción.
+
+### Monitoreo del Dueño
+
+`GET /reports/central-dashboard` (solo `admin`) entrega el resumen diario consolidado y el detalle por Tienda y
+Sucursal: ventas, stock bajo, personal activo, solicitudes pendientes, saldo de facturas de compra y órdenes por
+estado. Devuelve también qué secciones aún no existen (`cash_and_shift_closures`, estado SIN, sincronización
+offline y registro de controlados) para no presentar datos incompletos como si fueran cero. Es el contrato API
+para una futura pantalla web de Central; esta API todavía no está conectada a una interfaz gráfica.
 
 
 | Módulo | Funciones |
