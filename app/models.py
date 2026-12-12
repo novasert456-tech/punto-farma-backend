@@ -12,12 +12,34 @@ VOUCHER_KINDS = ("factura", "boleta")
 
 
 class Store(Base):
-    """Tienda / sucursal. Todas comparten el mismo NIT (el de la farmacia)."""
+    """Operative location: a legal store or one of its branches."""
     __tablename__ = "stores"
+    __table_args__ = (
+        CheckConstraint("location_type IN ('store','branch')"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
     address: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id"), index=True)
+    parent_store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id"), nullable=True, index=True)
+    location_type: Mapped[str] = mapped_column(String(10), default="store")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    business: Mapped["Business"] = relationship(back_populates="locations")
+    parent: Mapped["Store | None"] = relationship(
+        remote_side="Store.id", back_populates="branches"
+    )
+    branches: Mapped[list["Store"]] = relationship(back_populates="parent")
+
+
+class Business(Base):
+    """Legal identity for a store. Central operations are not a business entity."""
+    __tablename__ = "businesses"
+    __table_args__ = (UniqueConstraint("nit"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    legal_name: Mapped[str] = mapped_column(String(150))
+    nit: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    locations: Mapped[list[Store]] = relationship(back_populates="business")
 
 
 class Category(Base):

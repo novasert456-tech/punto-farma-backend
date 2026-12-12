@@ -2,18 +2,49 @@ from fastapi import HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from .models import VOUCHER_KINDS, Store, User, VoucherCounter
+from .models import Business, VOUCHER_KINDS, Store, User, VoucherCounter
 
 
-def create_store(db: Session, name: str, address: str | None = None) -> Store:
-    """Crea la tienda y sus contadores de comprobantes (factura y boleta)."""
-    store = Store(name=name, address=address)
-    db.add(store)
-    db.flush()
+def _create_voucher_counters(db: Session, store: Store) -> None:
     for kind in VOUCHER_KINDS:
         db.add(VoucherCounter(store_id=store.id, kind=kind, last_number=0))
+
+
+def create_store(
+    db: Session,
+    name: str,
+    address: str | None = None,
+    legal_name: str | None = None,
+    nit: str | None = None,
+) -> Store:
+    """Create a legal store and its first operating location."""
+    business = Business(legal_name=legal_name or name, nit=nit)
+    db.add(business)
+    db.flush()
+    store = Store(name=name, address=address, business_id=business.id, location_type="store")
+    db.add(store)
+    db.flush()
+    _create_voucher_counters(db, store)
     db.flush()
     return store
+
+
+def create_branch(db: Session, parent_store: Store, name: str, address: str | None = None) -> Store:
+    """Create a branch with independent operations and its parent's legal identity."""
+    if parent_store.location_type != "store" or parent_store.parent_store_id is not None:
+        raise HTTPException(422, "Una sucursal debe depender directamente de una Tienda")
+    branch = Store(
+        name=name,
+        address=address,
+        business_id=parent_store.business_id,
+        parent_store_id=parent_store.id,
+        location_type="branch",
+    )
+    db.add(branch)
+    db.flush()
+    _create_voucher_counters(db, branch)
+    db.flush()
+    return branch
 
 
 def next_voucher_number(db: Session, store_id: int, kind: str) -> int:
@@ -45,4 +76,11 @@ def require_store(db: Session, user: User, requested: int | None) -> int:
     store = db.get(Store, sid)
     if not store or not store.is_active:
         raise HTTPException(404, "Tienda no encontrada o inactiva")
+    business = db.get(Business, store.business_id)
+    if not business or not business.is_active:
+        raise HTTPException(404, "Tienda no encontrada o inactiva")
+    if store.parent_store_id is not None:
+        parent = db.get(Store, store.parent_store_id)
+        if not parent or not parent.is_active:
+            raise HTTPException(404, "Tienda no encontrada o inactiva")
     return sid

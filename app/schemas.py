@@ -60,6 +60,27 @@ class UserOut(BaseModel):
 class StoreIn(Strict):
     name: str = Field(min_length=2, max_length=100)
     address: str | None = Field(default=None, max_length=200)
+    legal_name: str | None = Field(default=None, min_length=2, max_length=150)
+    nit: str | None = Field(default=None, min_length=1, max_length=30)
+
+
+class BranchIn(Strict):
+    name: str = Field(min_length=2, max_length=100)
+    address: str | None = Field(default=None, max_length=200)
+
+
+class BusinessUpdate(Strict):
+    legal_name: str | None = Field(default=None, min_length=2, max_length=150)
+    nit: str | None = Field(default=None, min_length=1, max_length=30)
+    is_active: bool | None = None
+
+
+class BusinessOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    legal_name: str
+    nit: str | None
+    is_active: bool
 
 
 class StoreUpdate(Strict):
@@ -73,6 +94,9 @@ class StoreOut(BaseModel):
     id: int
     name: str
     address: str | None
+    business_id: int
+    parent_store_id: int | None
+    location_type: Literal["store", "branch"]
     is_active: bool
 
 

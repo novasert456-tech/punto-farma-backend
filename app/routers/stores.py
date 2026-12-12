@@ -6,8 +6,11 @@ from sqlalchemy.orm import Session
 from .. import audit, services
 from ..database import get_db
 from ..deps import client_ip, current_user, require_admin
-from ..models import Category, Store, User
-from ..schemas import CategoryIn, CategoryOut, CategoryUpdate, StoreIn, StoreOut, StoreUpdate
+from ..models import Business, Category, Store, User
+from ..schemas import (
+    BranchIn, BusinessOut, BusinessUpdate, CategoryIn, CategoryOut, CategoryUpdate,
+    StoreIn, StoreOut, StoreUpdate,
+)
 
 router = APIRouter(tags=["tiendas y clasificaciones"])
 
@@ -17,13 +20,55 @@ router = APIRouter(tags=["tiendas y clasificaciones"])
 def create_store(p: StoreIn, request: Request, admin: User = Depends(require_admin),
                  db: Session = Depends(get_db)):
     try:
-        store = services.create_store(db, p.name, p.address)
+        store = services.create_store(db, p.name, p.address, p.legal_name, p.nit)
+        audit.log(db, "store_created", user=admin, detail=store.name, ip=client_ip(request))
+        db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409, "Ya existe una tienda con ese nombre")
-    audit.log(db, "store_created", user=admin, detail=store.name, ip=client_ip(request))
-    db.commit()
+        raise HTTPException(409, "Ya existe una tienda con ese nombre o NIT")
     return store
+
+
+@router.get("/businesses", response_model=list[BusinessOut])
+def list_businesses(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return db.scalars(select(Business).order_by(Business.legal_name, Business.id)).all()
+
+
+@router.patch("/businesses/{business_id}", response_model=BusinessOut)
+def update_business(business_id: int, p: BusinessUpdate, request: Request,
+                    admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    business = db.get(Business, business_id)
+    if not business:
+        raise HTTPException(404, "Negocio no encontrado")
+    data = p.model_dump(exclude_unset=True)
+    for key, value in data.items():
+        setattr(business, key, value)
+    audit.log(db, "business_updated", user=admin,
+              detail=f"negocio {business_id}: {sorted(data)}", ip=client_ip(request))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Ese NIT ya está asignado a otro negocio")
+    return business
+
+
+@router.post("/stores/{store_id}/branches", response_model=StoreOut, status_code=201)
+def create_branch(store_id: int, p: BranchIn, request: Request,
+                  admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    parent = db.get(Store, store_id)
+    if not parent or parent.location_type != "store":
+        raise HTTPException(404, "Tienda matriz no encontrada")
+    services.require_store(db, admin, store_id)
+    try:
+        branch = services.create_branch(db, parent, p.name, p.address)
+        audit.log(db, "branch_created", user=admin,
+                  detail=f"sucursal {branch.name} de tienda {parent.id}", ip=client_ip(request))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Ya existe una ubicación con ese nombre")
+    return branch
 
 
 @router.get("/stores", response_model=list[StoreOut])
