@@ -6,7 +6,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import get_settings
 from .database import Base, engine
-from .routers import auth, inventory, products, reports, sales, stores, users
+from .routers import auth, inventory, products, procurement, reports, sales, stores, users
 
 
 @asynccontextmanager
@@ -47,6 +47,8 @@ def create_app() -> FastAPI:
 
     for r in (auth, users, stores, products, inventory, sales, reports):
         app.include_router(r.router)
+    app.include_router(procurement.catalog_router)
+    app.include_router(procurement.router)
 
     @app.get("/health", include_in_schema=False)
     def health():

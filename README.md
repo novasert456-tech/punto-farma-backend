@@ -19,35 +19,96 @@ python -m app.cli create-admin --username admin   # pide la contraseña sin most
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Pruebas: `python -m pytest -q` (43 pruebas, incluyen casos de ataque y de aislamiento entre tiendas).
+Pruebas: `python -m pytest -q` (53 pruebas, incluyen casos de ataque, jerarquía, solicitudes, compras centrales y tablero).
 GitHub Actions ejecuta estas pruebas automáticamente en cada push y pull request.
 
 ## ⚠️ Si ya tenías la versión anterior
-Esta versión cambia la estructura de la base de datos. Cierra el servidor, **borra los archivos `farmacia.db*`**
-(solo tenías datos de prueba), y vuelve a ejecutar `python -m app.cli create-admin --username admin`.
-El comando ahora también crea una tienda inicial y las clasificaciones base, que luego editas desde el sistema.
+No borres ni reemplaces tu base de datos anterior. Esta versión usa por defecto `farmacia_v2.db` para no
+abrir accidentalmente una base con un esquema distinto. La importación desde Excel todavía no está implementada;
+se definirá una plantilla y se validarán los datos antes de cargar nada.
 
 ## Cómo funciona el negocio
 
-- **Un solo NIT** (el de la farmacia) para todas las tiendas.
-- **Tiendas:** cada una tiene su stock, sus ventas y su numeración. El dueño las ve juntas o por separado.
+- **Central:** el usuario `admin` representa la oficina central y no tiene NIT ni opera como tienda.
+- **Negocios y ubicaciones:** cada `POST /stores` crea una Tienda/negocio con NIT opcional y una ubicación operativa.
+  `POST /stores/{store_id}/branches` crea una sucursal operativa que hereda el negocio y NIT de su matriz.
+  Stock y usuarios se asignan por ubicación; la sucursal no puede tener otra sucursal dependiente.
+- **Catálogo actual:** productos y precios todavía son comunes a todo el sistema. La separación del catálogo y los
+  precios por Tienda matriz es una brecha pendiente; las sucursales deberán compartir el catálogo de su matriz.
+- **NIT:** cada negocio puede guardar un NIT distinto; la Central no tiene registro fiscal. Una sucursal no guarda
+  un NIT propio. Los comprobantes actuales siguen siendo internos y no se presentan al SIN.
 - **Clasificaciones:** cada producto **debe** tener una al registrarlo (ej. Medicamentos → factura; Cuidado personal, Mamaderas y bebé, Otros → boleta).
   La clasificación decide el comprobante. Solo el dueño cambia clasificaciones y precios, y queda auditado.
-- **Venta mixta:** el cliente ve un solo total, pero al cobrar el sistema genera **una factura** (productos facturables)
+- **Venta mixta:** el cliente ve un solo total, pero el sistema genera **un comprobante interno** para productos facturables
   y **una boleta** (el resto), cada una con su número correlativo por tienda.
-- **Roles:** `admin` (dueño: todas las tiendas), `encargado` (su tienda: inventario, reportes, anular ventas), `vendedor` (vende y ve sus ventas).
+- **Roles actuales:** `admin` (alcance global), `encargado` (una ubicación: inventario, reportes, anular ventas),
+  `vendedor` (vende y ve sus ventas). Los roles adicionales del diseño siguen pendientes.
+- **Dueño en Central:** el usuario `admin` trabaja desde Central, asigna personal a ubicaciones y tiene una vista
+  consolidada de todas las Tiendas/Sucursales. Central no es una entidad fiscal.
+- **Compras centralizadas:** las ubicaciones envían solicitudes de reposición; Central aprueba o rechaza.
+  Central crea, aprueba y envía la orden a la distribuidora, y registra el pago. Todo se recibe físicamente
+  primero en el inventario no fiscal de Central para revisar cantidades, lotes, vencimientos y estado.
+- **Destino contable:** cada línea de compra lleva su Tienda/Sucursal destino. Las facturas del proveedor se
+  registran por destino y se valida el NIT digitado contra el NIT de ese negocio; una sucursal hereda el NIT
+  de su matriz. Central paga, pero no se registra como comprador fiscal ni como venta/ingreso de la tienda.
+- **Recepción y despacho:** solo las unidades aceptadas ingresan al inventario central. Las rechazadas guardan
+  cantidad y motivo. Luego Central transfiere los lotes aceptados al destino de cada línea; cada salida y entrada
+  queda en movimientos de stock y auditoría.
+- **Contabilidad mensual:** `/procurement/accounting/monthly` devuelve las facturas por ubicación y las
+  recepciones físicas relacionadas, para preparar la entrega al contador. La carga de archivos, almacenamiento
+  seguro de escaneos y exportación Excel/PDF aún no están implementados. El pago se registra como movimiento
+  central, separado de caja/ventas de la ubicación.
 
 > Los comprobantes son **internos**: tienen numeración, productos y total, pero **no son facturas con validez ante el SIN**.
 > Para eso hay que conectar un sistema de facturación habilitado (paso posterior).
 > Las clasificaciones iniciales (Medicamentos = factura, resto = boleta) son una suposición: corrígelas en `/categories`.
 
+### Jerarquía disponible en la API
+
+- `POST /stores` crea un negocio/Tienda y su ubicación matriz. Acepta `name`, `address`, `legal_name` y `nit`;
+  el NIT es opcional, se almacena como texto y no se valida contra el SIN.
+- `POST /stores/{store_id}/branches` crea una sucursal operativa con el mismo `business_id` de la Tienda matriz.
+- `GET /businesses` y `PATCH /businesses/{business_id}` permiten al administrador central consultar y actualizar
+  los datos del negocio. La Central no se crea como negocio.
+- Cada sucursal tiene `store_id` propio para stock y asignación de usuarios. El catálogo/precio aún es global y
+  está pendiente de separarse por negocio; la meta acordada es compartirlo entre matriz y sucursales del mismo negocio.
+
+### Flujo disponible de solicitudes y compras
+
+1. Una persona encargada de la ubicación crea `POST /procurement/stock-requests`; Central consulta
+   `GET /procurement/stock-requests` y usa `/approve` o `/reject`.
+2. Central crea una orden en `POST /procurement/orders`, con el destino en cada línea. Cuando proviene de una
+   solicitud aprobada, la línea incluye `stock_request_line_id`; el servidor valida destino, producto y cantidad
+   aprobada restante.
+3. La orden nace en borrador. Central registra la decisión con `POST /procurement/orders/{id}/approve`; solo
+   después puede enviarla a la distribuidora con `/place`.
+4. Central registra la revisión física con `/orders/{id}/receipts`, indicando cantidad recibida y aceptada por lote.
+   Las diferencias/rechazos requieren motivo; solo lo aceptado suma al stock central.
+5. Se registra cada factura del proveedor en `/orders/{id}/invoices` con `store_id` y `buyer_nit`. Central registra
+   los pagos en `/invoices/{id}/payments`. Las facturas y recepciones mensuales se consultan en
+   `/accounting/monthly?year=...&month=...&store_id=...`.
+6. Central distribuye lo aceptado con `/order-lines/{line_id}/dispatch`. El destino queda fijado por la línea
+   de compra y no puede cambiarse durante el despacho.
+
+Los endpoints registran metadata/referencias; no cargan ni verifican archivos reales de factura, no conectan con
+el banco ni emiten documentos ante el SIN. La asignación contable y el tratamiento de compras para negocios sin
+NIT deben confirmarse con el contador antes de producción.
+
+### Monitoreo del Dueño
+
+`GET /reports/central-dashboard` (solo `admin`) entrega el resumen diario consolidado y el detalle por Tienda y
+Sucursal: ventas, stock bajo, personal activo, solicitudes pendientes, saldo de facturas de compra y órdenes por
+estado. Devuelve también qué secciones aún no existen (`cash_and_shift_closures`, estado SIN, sincronización
+offline y registro de controlados) para no presentar datos incompletos como si fueran cero. Es el contrato API
+para una futura pantalla web de Central; esta API todavía no está conectada a una interfaz gráfica.
+
 
 | Módulo | Funciones |
 |---|---|
-| Tiendas | Alta de tiendas (cada una con sus contadores de factura y boleta), activar/desactivar |
+| Negocios y ubicaciones | Tiendas con NIT opcional, sucursales que heredan negocio/NIT, stock y usuarios por ubicación |
 | Clasificaciones | Definen factura o boleta; cambios solo del dueño y auditados |
 | Usuarios | Roles `admin` / `encargado` / `vendedor` ligados a una tienda; clave temporal obligatoria de cambiar |
-| Productos | Catálogo común: código, clasificación obligatoria, precio, receta, controlado, stock mínimo |
+| Productos | Catálogo todavía común: código, clasificación obligatoria, precio, receta, controlado, stock mínimo |
 | Inventario | Stock por tienda: ingreso por lote con vencimiento, ajustes con motivo, historial de movimientos |
 | Ventas | **FEFO** (sale primero el lote que vence antes), no vende vencidos, descuento repartido entre comprobantes, anulación con devolución de stock |
 | Reportes | Stock bajo, por vencer, resumen de ventas por fecha, medio de pago y tipo de comprobante, top productos; consolidado por tienda para el dueño |
@@ -63,8 +124,8 @@ Las fechas/horas se guardan en UTC; "hoy", los vencimientos y los reportes por d
 curl -X POST localhost:8000/auth/login -d "username=admin&password=TU_CLAVE"
 # 2. producto -> lote -> venta (usa el token como Bearer)
 GET  /categories         (ver los ids de las clasificaciones)
-POST /products            {"code":"PARA500","name":"Paracetamol 500 mg","category_id":1,"price_cents":250,"min_stock":20}
-POST /inventory/batches   {"store_id":1,"product_id":1,"batch_number":"L1","expiry_date":"2027-12-31","quantity":100}
+POST /products            {"code":"TEST-SKU-001","name":"Producto de prueba","category_id":1,"price_cents":250,"min_stock":20}
+POST /inventory/batches   {"store_id":1,"product_id":1,"batch_number":"LOTE-TEST-001","expiry_date":"2027-12-31","quantity":100}
 POST /sales               {"store_id":1,"items":[{"product_id":1,"quantity":2}],"payment_method":"efectivo"}
 # El dueño indica store_id; encargado y vendedor usan siempre la suya (si piden otra: 403).
 ```

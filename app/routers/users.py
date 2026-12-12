@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from .. import audit, security
 from ..database import get_db
 from ..deps import client_ip, require_admin
-from ..models import Store, User
+from ..models import Business, Store, User
 from ..schemas import PasswordReset, UserCreate, UserOut, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["usuarios (admin)"])
@@ -20,8 +20,15 @@ def _check_store(db: Session, role: str, store_id: int | None) -> None:
     if store_id is None:
         raise HTTPException(422, "Encargados y vendedores necesitan una tienda (store_id)")
     store = db.get(Store, store_id)
-    if not store or not store.is_active:
+    if not store or not store.is_active or store.location_type == "central":
         raise HTTPException(404, "Tienda no encontrada o inactiva")
+    business = db.get(Business, store.business_id)
+    if not business or not business.is_active:
+        raise HTTPException(404, "Tienda no encontrada o inactiva")
+    if store.parent_store_id is not None:
+        parent = db.get(Store, store.parent_store_id)
+        if not parent or not parent.is_active:
+            raise HTTPException(404, "Tienda no encontrada o inactiva")
 
 
 def _check_pw(pw: str, username: str) -> None:

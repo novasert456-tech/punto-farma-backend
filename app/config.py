@@ -38,7 +38,7 @@ def get_settings() -> Settings:
     return Settings(
         env=os.environ.get("FARMACIA_ENV", "production").lower(),
         secret_key=secret,
-        database_url=os.environ.get("FARMACIA_DATABASE_URL", "sqlite:///./farmacia.db"),
+        database_url=os.environ.get("FARMACIA_DATABASE_URL", "sqlite:///./farmacia_v2.db"),
         access_token_minutes=int(os.environ.get("FARMACIA_ACCESS_TOKEN_MINUTES", "30")),
         cors_origins=_list("FARMACIA_CORS_ORIGINS"),
         allowed_hosts=_list("FARMACIA_ALLOWED_HOSTS"),
